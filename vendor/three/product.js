@@ -3,7 +3,7 @@ import { GLTFLoader } from './GLTFLoader.js';
 const canvas=document.getElementById('product3d');
 const api={ready:false,eggReady:false,error:null,pose:{},update(s){this.pose=s;}};
 window.__NNPRODUCT3D=api;
-let renderer,scene,camera,egg,eggPuddle,eggFlow,pistachio,pistachioPieces=[],pistachioCore,pistachioShell;
+let renderer,scene,camera,egg,eggPuddle,eggFlow,eggPuddleShadow,pistachio,pistachioPieces=[],pistachioCore,pistachioShell;
 let asset=null,eggWhole=null,eggBody=null,eggCore=null,eggStages=[],flaps=[],mounds=[],ropes=[],creams=[],tearRim=null,pool=null,eggReady=false;
 let eggSpill=0,eggPressure=0,eggLastPeel=0,eggLastTime=0;
 const shellPress={value:0};
@@ -33,6 +33,8 @@ try{
  puddleGeometry.setIndex(puddleIndices);
  eggPuddle=new THREE.Mesh(puddleGeometry,new THREE.MeshPhysicalMaterial({color:0xf5a526,roughness:.33,metalness:0,clearcoat:.42,clearcoatRoughness:.22,side:THREE.DoubleSide}));
  eggPuddle.visible=false;scene.add(eggPuddle);
+ eggPuddleShadow=new THREE.Mesh(new THREE.PlaneGeometry(1,1),new THREE.MeshBasicMaterial({map:makeSoftShadow(),transparent:true,opacity:.35,depthWrite:false,side:THREE.DoubleSide}));
+ eggPuddleShadow.visible=false;scene.add(eggPuddleShadow);
  const flowGeometry=new THREE.BufferGeometry();
  const flowRows=24,flowSides=12;
  flowGeometry.setAttribute('position',new THREE.BufferAttribute(new Float32Array(3*flowRows*flowSides),3));
@@ -84,7 +86,7 @@ try{
    glTF 是 Y-up：X 宽、Y 高、Z 深；Blender 是 Z-up：X 宽、Y 深、Z 高。 */
 const EGG_W=1.87;
 const EGG_KX=EGG_W/0.112/0.76;          // 完整鹅蛋在屏幕中的宽度
-const EGG_KY=EGG_W*1.31/0.1468/0.98;   // 完整鹅蛋在屏幕中的高度
+const EGG_KY=EGG_W*1.05/0.1468/0.98;   // 适合盘面和顶部操作栏的可见高度
 const EGG_KZ=EGG_W/0.112;                // 深
 const EGG_LIFT=0.318;                    // 2D 蛋的形心比几何中心高 0.33R
 
@@ -135,8 +137,10 @@ function loadEggAsset(){
        uniform float uPull;
        uniform float uAction;
        uniform float uTime;
-       uniform vec2 uTouch;`)
+       uniform vec2 uTouch;
+       varying vec3 vGelLocal;`)
       .replace('#include <begin_vertex>',`#include <begin_vertex>
+       vGelLocal=position;
        float side=position.x/0.047;
        float vertical=(position.y-0.092)/0.048;
        float aperture=1.0-smoothstep(0.55,1.08,length(vec2(side,vertical)));
@@ -158,8 +162,24 @@ function loadEggAsset(){
        transformed.x+=sign(position.x-uTouch.x)*uPressure*0.0020*exposed*touch;
        float ripple=sin(uTime*14.0+side*7.0+vertical*3.0)*uMotion*0.0007;
        transformed.z+=exposed*(uPressure*0.012*touch+uPull*0.002+ripple);`);
+    shader.fragmentShader=shader.fragmentShader
+      .replace('#include <common>',`#include <common>
+       uniform float uTime;
+       uniform float uMotion;
+       varying vec3 vGelLocal;`)
+      .replace('#include <color_fragment>',`#include <color_fragment>
+       // Subtle translucent pockets and thick swirls in the single-colour filling.
+       vec2 gelUV=vGelLocal.xy*110.0;
+       float swirl=sin(gelUV.x*1.7+sin(gelUV.y*1.3+uTime*uMotion*1.7));
+       float grain=sin(gelUV.x*8.2)*sin(gelUV.y*7.6);
+       diffuseColor.rgb*=1.0+0.055*swirl+0.018*grain;
+       vec2 cell=fract(gelUV*2.1)-0.5;
+       vec2 id=floor(gelUV*2.1);
+       float seed=fract(sin(dot(id,vec2(127.1,311.7)))*43758.5453);
+       float bubble=(1.0-smoothstep(0.13,0.20,length(cell)))*step(0.975,seed);
+       diffuseColor.rgb=mix(diffuseColor.rgb,vec3(1.0,0.86,0.57),bubble*0.18);`);
    };
-   gel.customProgramCacheKey=()=> 'egg-gel-deform-v1';
+   gel.customProgramCacheKey=()=> 'egg-gel-deform-v2';
    eggCore.material=gel;
   }
   flaps.sort((a,b)=>num(a.name)-num(b.name));
@@ -226,6 +246,11 @@ function makeFoodTexture(base,dark,light,count){
  for(let i=0;i<count;i++){let px=rand(i,37)*512,py=rand(i,39)*512,sz=.4+rand(i,49)*3;
   x.fillStyle=i%5===0?light:dark;x.globalAlpha=.08+rand(i,51)*.18;x.beginPath();x.ellipse(px,py,sz,sz*(.5+rand(i,53)),rand(i,55)*6.28,0,6.28);x.fill();}
  x.globalAlpha=1;const t=new THREE.CanvasTexture(c);t.colorSpace=THREE.SRGBColorSpace;t.wrapS=t.wrapT=THREE.RepeatWrapping;return t;
+}
+function makeSoftShadow(){
+ const c=document.createElement('canvas');c.width=c.height=128;const x=c.getContext('2d');
+ const g=x.createRadialGradient(64,64,2,64,64,63);g.addColorStop(0,'rgba(108,62,24,.60)');g.addColorStop(.5,'rgba(108,62,24,.29)');g.addColorStop(1,'rgba(108,62,24,0)');
+ x.fillStyle=g;x.fillRect(0,0,128,128);return new THREE.CanvasTexture(c);
 }
 function clip(poly,A,B,C){let out=[];for(let i=0;i<poly.length;i++){
  const p=poly[i],q=poly[(i+1)%poly.length],dp=A*p[0]+B*p[1]-C,dq=A*q[0]+B*q[1]-C;
@@ -294,7 +319,7 @@ if(!api.ready)return;const s=api.pose;if(!s||!s.W||!s.H)return;
   camera.top=s.H/(s.R*1.03)/2;camera.bottom=-camera.top;camera.updateProjectionMatrix();}
  const eggX=(s.CX-s.W/2)/(s.R*1.03);
  const eggY=(s.H/2-s.CY)/(s.R*1.03)-.04;
- egg.position.set(eggX,eggY+.18,0);
+ egg.position.set(eggX,eggY+.27,0);
  egg.rotation.z=s.phase==='intact'?0:Math.sin(s.time*1.9)*.025;
  egg.scale.set(.76+s.flat*.10+(s.slimePull||0)*.13,.98-s.flat*.11-(s.pressure||0)*(s.phase==='intact'?0:.05),1);
  if(eggReady){
@@ -308,7 +333,7 @@ if(!api.ready)return;const s=api.pose;if(!s||!s.W||!s.H)return;
   gelUniforms.uTime.value=s.time||0;
   if(s.touch){
    gelTouch.value.set(Math.max(-.045,Math.min(.045,(s.touch.x-s.CX)/(s.R*1.03)/EGG_KX/(egg.scale.x||1))),
-     Math.max(.02,Math.min(.14,(eggY+.18-(s.H/2-s.touch.y)/(s.R*1.03))/(EGG_KY*(egg.scale.y||1))+.071)));
+     Math.max(.02,Math.min(.14,(eggY+.27-(s.H/2-s.touch.y)/(s.R*1.03))/(EGG_KY*(egg.scale.y||1))+.071)));
   }
   shellPress.value=peel===0?Math.max(0,Math.min(1,s.pressure||0)):0;
   const intact=(s.phase==='intact');
@@ -349,7 +374,13 @@ if(!api.ready)return;const s=api.pose;if(!s||!s.W||!s.H)return;
   const puddleY=(s.H/2-(s.CY+s.R*.88))/(s.R*1.03)+.015;
   updateEggFlow(s,eggX,puddleY,peel);
   eggPuddle.visible=spill>0.01&&eggSpill>.005;
-  if(eggPuddle.visible)updateEggPuddle(s,eggX,puddleY,spill);
+  eggPuddleShadow.visible=eggPuddle.visible;
+  if(eggPuddle.visible){
+   updateEggPuddle(s,eggX,puddleY,spill);
+   const spread=(.45+spill*.43)*Math.min(1,eggSpill*3.2);
+   eggPuddleShadow.position.set(eggX,puddleY-.018,.30);
+   eggPuddleShadow.scale.set(spread*2.2,.29,1);
+  }
  }
  const contact=scene.getObjectByName('EggContact');
  if(contact){contact.visible=egg.visible;contact.position.set(eggX,(s.H/2-(s.CY+s.R*.91))/(s.R*1.03)+.025,.12);}
