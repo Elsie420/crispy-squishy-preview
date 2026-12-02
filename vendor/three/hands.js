@@ -17,7 +17,7 @@ try{
  scene.add(new THREE.HemisphereLight(0xffffff,0xd5b7ae,1.8));
  const key=new THREE.DirectionalLight(0xfff7f1,2.1);key.position.set(-3,5,7);scene.add(key);
  const fill=new THREE.DirectionalLight(0xffffff,.85);fill.position.set(5,1,6);scene.add(fill);
- const gltf=await new GLTFLoader().loadAsync('../../assets/3d/realhand-right.glb');
+ const gltf=await new GLTFLoader().loadAsync('./assets/3d/realhand-right.glb');
  for(let i=0;i<2;i++){
   const root=new THREE.Group(),obj=i===0?gltf.scene:cloneSkeleton(gltf.scene);
   root.add(obj);scene.add(root);
