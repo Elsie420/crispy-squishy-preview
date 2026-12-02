@@ -3,14 +3,13 @@ import { GLTFLoader } from './GLTFLoader.js';
 const canvas=document.getElementById('product3d');
 const api={ready:false,eggReady:false,error:null,pose:{},update(s){this.pose=s;}};
 window.__NNPRODUCT3D=api;
-let renderer,scene,camera,egg,eggPuddle,eggFlow,eggPuddleShadow,pistachio,pistachioPieces=[],pistachioCore,pistachioShell;
+let renderer,scene,camera,egg,eggPuddle,eggFlow,pistachio,pistachioPieces=[],pistachioCore,pistachioShell;
 let asset=null,eggWhole=null,eggBody=null,eggCore=null,eggStages=[],flaps=[],mounds=[],ropes=[],creams=[],tearRim=null,pool=null,eggReady=false;
-let eggSpill=0,eggPressure=0,eggLastPeel=0,eggLastTime=0;
+let eggSpill=0,eggPressure=0;
 const shellPress={value:0};
-const gelTouch={value:new THREE.Vector2(0,.092)};
 const gelUniforms={
  uPressure:{value:0},uMotion:{value:0},uPull:{value:0},
- uAction:{value:0},uTime:{value:0},uTouch:gelTouch
+ uAction:{value:0},uTime:{value:0}
 };
 try{
  renderer=new THREE.WebGLRenderer({canvas,alpha:true,antialias:true,powerPreference:'high-performance'});
@@ -22,19 +21,8 @@ try{
  const fill=new THREE.DirectionalLight(0xe9edff,.5);fill.position.set(4,1,3);scene.add(fill);
  const rimLight=new THREE.DirectionalLight(0xfff8f0,.6);rimLight.position.set(0,-4,2);scene.add(rimLight);
  egg=new THREE.Group();scene.add(egg);
- const puddleGeometry=new THREE.BufferGeometry(),puddleRings=9,puddleSides=64;
- puddleGeometry.setAttribute('position',new THREE.BufferAttribute(new Float32Array(3*puddleRings*puddleSides),3));
- puddleGeometry.setAttribute('uv',new THREE.BufferAttribute(new Float32Array(2*puddleRings*puddleSides),2));
- const puddleIndices=[];
- for(let i=0;i<puddleRings-1;i++)for(let j=0;j<puddleSides;j++){
-  const a=i*puddleSides+j,b=i*puddleSides+(j+1)%puddleSides,c=(i+1)*puddleSides+j,d=(i+1)*puddleSides+(j+1)%puddleSides;
-  puddleIndices.push(a,c,b,b,c,d);
- }
- puddleGeometry.setIndex(puddleIndices);
- eggPuddle=new THREE.Mesh(puddleGeometry,new THREE.MeshPhysicalMaterial({color:0xf5a526,roughness:.33,metalness:0,clearcoat:.42,clearcoatRoughness:.22,side:THREE.DoubleSide}));
+ eggPuddle=new THREE.Mesh(new THREE.SphereGeometry(1,48,20),new THREE.MeshPhysicalMaterial({color:0xf5a526,roughness:.25,metalness:0,clearcoat:.62,clearcoatRoughness:.15,transparent:true,opacity:.93}));
  eggPuddle.visible=false;scene.add(eggPuddle);
- eggPuddleShadow=new THREE.Mesh(new THREE.PlaneGeometry(1,1),new THREE.MeshBasicMaterial({map:makeSoftShadow(),transparent:true,opacity:.35,depthWrite:false,side:THREE.DoubleSide}));
- eggPuddleShadow.visible=false;scene.add(eggPuddleShadow);
  const flowGeometry=new THREE.BufferGeometry();
  const flowRows=24,flowSides=12;
  flowGeometry.setAttribute('position',new THREE.BufferAttribute(new Float32Array(3*flowRows*flowSides),3));
@@ -85,8 +73,8 @@ try{
      目标屏幕占位      宽 1.87 世界单位，高 2.45（= 原 2D 蛋的 1.92R × 2.52R）
    glTF 是 Y-up：X 宽、Y 高、Z 深；Blender 是 Z-up：X 宽、Y 深、Z 高。 */
 const EGG_W=1.87;
-const EGG_KX=EGG_W/0.112/0.76;          // 完整鹅蛋在屏幕中的宽度
-const EGG_KY=EGG_W*1.05/0.1468/0.98;   // 适合盘面和顶部操作栏的可见高度
+const EGG_KX=EGG_W/0.112/1.38;          // 宽
+const EGG_KY=EGG_W*1.31/0.1468/0.72;     // 高
 const EGG_KZ=EGG_W/0.112;                // 深
 const EGG_LIFT=0.318;                    // 2D 蛋的形心比几何中心高 0.33R
 
@@ -111,16 +99,18 @@ function loadEggAsset(){
    else if(n==='Pool')pool=o;
   });
   const num=n=>parseInt(n.split('_')[1],10)||0;
-  // The intact shell dents at the actual contact point before the first crack.
+  // The intact shell dents locally under the two fingertips before the first crack.
   if(eggWhole){
    eggWhole.material=eggWhole.material.clone();
    eggWhole.material.onBeforeCompile=shader=>{
-    shader.uniforms.uShellPress=shellPress;shader.uniforms.uShellTouch=gelTouch;
+    shader.uniforms.uShellPress=shellPress;
     shader.vertexShader=shader.vertexShader
-      .replace('#include <common>','#include <common>\nuniform float uShellPress; uniform vec2 uShellTouch;')
+      .replace('#include <common>','#include <common>\nuniform float uShellPress;')
       .replace('#include <begin_vertex>',`#include <begin_vertex>
-       float dent=exp(-pow(distance(position.xy,uShellTouch)/0.020,2.0));
-       transformed.z-=dent*uShellPress*0.007;`);
+       float leftD=distance(position.xy,vec2(-0.035,0.083));
+       float rightD=distance(position.xy,vec2(0.035,0.083));
+       float dent=exp(-pow(leftD/0.018,2.0))+exp(-pow(rightD/0.018,2.0));
+       transformed.z-=min(1.0,dent)*uShellPress*0.008;`);
    };
    eggWhole.material.customProgramCacheKey=()=> 'local-shell-dent-v1';
   }
@@ -136,50 +126,31 @@ function loadEggAsset(){
        uniform float uMotion;
        uniform float uPull;
        uniform float uAction;
-       uniform float uTime;
-       uniform vec2 uTouch;
-       varying vec3 vGelLocal;`)
+       uniform float uTime;`)
       .replace('#include <begin_vertex>',`#include <begin_vertex>
-       vGelLocal=position;
+       // Asset rotates 90 degrees in the page: local Y is screen horizontal.
        float side=position.x/0.047;
        float vertical=(position.y-0.092)/0.048;
-       float aperture=1.0-smoothstep(0.55,1.08,length(vec2(side,vertical)));
+       float aperture=1.0-smoothstep(0.46,0.83,length(vec2(side,vertical)));
        float front=smoothstep(0.012,0.030,position.z);
        float exposed=aperture*front;
-       float touch=exp(-pow(distance(position.xy,uTouch)/0.030,2.0));
-       // Preserve the shell boundary. Only gel near the fingertip moves.
+       // Preserve the shell boundary. Only the visible gel interior moves.
        float stroke=sin(uTime*11.0+side*3.4)*uMotion;
        if(uAction>1.5 && uAction<2.5){
-         transformed.x+=stroke*0.0035*exposed*touch;
-         transformed.y+=cos(uTime*11.0+vertical*3.0)*uMotion*0.0020*exposed*touch;
+         transformed.x+=stroke*0.0018*exposed;
+         transformed.y+=cos(uTime*11.0+vertical*3.0)*uMotion*0.0015*exposed;
        }else if(uAction>.5 && uAction<1.5){
-         transformed.x+=stroke*0.0025*exposed*touch;
-         transformed.y+=sin(uTime*8.0+vertical*4.0)*uMotion*0.0020*exposed*touch;
+         transformed.x+=stroke*0.0013*exposed;
+         transformed.y+=sin(uTime*8.0+vertical*4.0)*uMotion*0.0012*exposed;
        }else if(uAction>2.5){
-         transformed.x+=side*uPull*0.0030*exposed;
+         transformed.x+=side*uPull*0.002*exposed;
        }
-       // The pressed area swells sideways and towards the viewer.
-       transformed.x+=sign(position.x-uTouch.x)*uPressure*0.0020*exposed*touch;
+       // Press displaces the core towards the viewer; rubbing makes local
+       // ripples while pulling lengthens the central highlight.
        float ripple=sin(uTime*14.0+side*7.0+vertical*3.0)*uMotion*0.0007;
-       transformed.z+=exposed*(uPressure*0.012*touch+uPull*0.002+ripple);`);
-    shader.fragmentShader=shader.fragmentShader
-      .replace('#include <common>',`#include <common>
-       uniform float uTime;
-       uniform float uMotion;
-       varying vec3 vGelLocal;`)
-      .replace('#include <color_fragment>',`#include <color_fragment>
-       // Subtle translucent pockets and thick swirls in the single-colour filling.
-       vec2 gelUV=vGelLocal.xy*110.0;
-       float swirl=sin(gelUV.x*1.7+sin(gelUV.y*1.3+uTime*uMotion*1.7));
-       float grain=sin(gelUV.x*8.2)*sin(gelUV.y*7.6);
-       diffuseColor.rgb*=1.0+0.055*swirl+0.018*grain;
-       vec2 cell=fract(gelUV*2.1)-0.5;
-       vec2 id=floor(gelUV*2.1);
-       float seed=fract(sin(dot(id,vec2(127.1,311.7)))*43758.5453);
-       float bubble=(1.0-smoothstep(0.13,0.20,length(cell)))*step(0.975,seed);
-       diffuseColor.rgb=mix(diffuseColor.rgb,vec3(1.0,0.86,0.57),bubble*0.18);`);
+       transformed.z+=exposed*(uPressure*0.009+uPull*0.002+ripple);`);
    };
-   gel.customProgramCacheKey=()=> 'egg-gel-deform-v2';
+   gel.customProgramCacheKey=()=> 'egg-gel-deform-v1';
    eggCore.material=gel;
   }
   flaps.sort((a,b)=>num(a.name)-num(b.name));
@@ -193,9 +164,8 @@ function loadEggAsset(){
   [eggWhole,eggBody].concat(eggStages,flaps).forEach(o=>{if(o)box.expandByObject(o);});
   const c=box.getCenter(new THREE.Vector3());
   asset.scale.set(EGG_KX,EGG_KY,EGG_KZ);
-  // glTF 已是 Y-up：X 为左右、Y 为蛋的竖轴。旧的 90° 旋转
-  // 把完整蛋和各破壳阶段一起横放，蛋液看起来像贴在白色圆盘上。
-  asset.position.set(-c.x*EGG_KX,-c.y*EGG_KY,-c.z*EGG_KZ);
+  asset.position.set(c.y*EGG_KY,-c.x*EGG_KX,-c.z*EGG_KZ);
+  asset.rotation.z=Math.PI/2;
 
   // 皮瓣的铰链：GLB extras 里存的是 glTF 坐标
   flaps.forEach(f=>{
@@ -247,11 +217,6 @@ function makeFoodTexture(base,dark,light,count){
   x.fillStyle=i%5===0?light:dark;x.globalAlpha=.08+rand(i,51)*.18;x.beginPath();x.ellipse(px,py,sz,sz*(.5+rand(i,53)),rand(i,55)*6.28,0,6.28);x.fill();}
  x.globalAlpha=1;const t=new THREE.CanvasTexture(c);t.colorSpace=THREE.SRGBColorSpace;t.wrapS=t.wrapT=THREE.RepeatWrapping;return t;
 }
-function makeSoftShadow(){
- const c=document.createElement('canvas');c.width=c.height=128;const x=c.getContext('2d');
- const g=x.createRadialGradient(64,64,2,64,64,63);g.addColorStop(0,'rgba(108,62,24,.60)');g.addColorStop(.5,'rgba(108,62,24,.29)');g.addColorStop(1,'rgba(108,62,24,0)');
- x.fillStyle=g;x.fillRect(0,0,128,128);return new THREE.CanvasTexture(c);
-}
 function clip(poly,A,B,C){let out=[];for(let i=0;i<poly.length;i++){
  const p=poly[i],q=poly[(i+1)%poly.length],dp=A*p[0]+B*p[1]-C,dq=A*q[0]+B*q[1]-C;
  if(dp<=0)out.push(p);if((dp<0&&dq>0)||(dp>0&&dq<0)){let t=dp/(dp-dq);out.push([p[0]+(q[0]-p[0])*t,p[1]+(q[1]-p[1])*t]);}
@@ -260,55 +225,31 @@ function updateEggFlow(s,eggX,puddleY,peel){
  const pressure=Math.max(0,Math.min(1,s.pressure||0));
  const motion=Math.max(0,Math.min(1,s.knead||0));
  const activity=Math.max(pressure,Math.min(1,(s.knead||0)*1.4));
- const dt=Math.max(0,Math.min(.06,(s.time||0)-eggLastTime));eggLastTime=s.time||0;
  eggPressure+=(activity-eggPressure)*.16;
- if(peel>eggLastPeel&&peel>=5)eggSpill=Math.min(1,eggSpill+.075*(peel-Math.max(4,eggLastPeel)));
- eggLastPeel=peel;
- if(peel>=5)eggSpill=Math.min(1,eggSpill+Math.max(0,eggPressure-.18)*dt*.55);
+ if(peel>=5)eggSpill=Math.min(1,eggSpill+Math.max(0,eggPressure-.18)*.06);
  else eggSpill=0;
  const amount=Math.max(0,Math.min(1,(peel-4)/3))*Math.min(1,eggSpill*2.6);
  eggFlow.visible=peel>=5&&amount>.06;
  if(!eggFlow.visible)return;
  const attr=eggFlow.geometry.attributes.position;
- const startY=puddleY+.49;
- const endY=puddleY+.02;
+  const startY=puddleY+.45;
+  const endY=puddleY-.005;
  const time=s.time||0;
  for(let i=0;i<24;i++){
   const t=i/23;
-  const neck=(t-.48)/.24;
-  const width=(.14+.055*t)*Math.max(.48,amount)*(.83+.17*Math.sin(Math.PI*t))*(1-.38*Math.exp(-neck*neck));
+  const neck=(t-.52)/.18;
+  const width=(.084+.016*Math.sin(t*5.3))*Math.max(.42,amount)*(.78+.22*Math.sin(Math.PI*t))*(1-.49*Math.exp(-neck*neck));
   const wave=Math.sin(time*5.5+t*7.2)*motion*.019*t;
-  const x=eggX+wave+.028*Math.sin(t*3.2)+.035*Math.sin(t*7.0+1.2);
+  const x=eggX+wave+.022*Math.sin(t*3.2);
   const y=startY+(endY-startY)*t;
-  const z=.72-.30*t+.035*Math.sin(Math.PI*t);
+  const z=.65+.035*Math.sin(Math.PI*t);
   for(let j=0;j<12;j++){
    const a=Math.PI*2*j/12;
-   const wrinkle=1+.09*Math.sin(t*17+a*3+time*motion*4);
-   attr.setXYZ(i*12+j,x+Math.cos(a)*width*wrinkle,y,z+Math.sin(a)*width*.8);
+   attr.setXYZ(i*12+j,x+Math.cos(a)*width,y,z+Math.sin(a)*width*.67);
   }
  }
  attr.needsUpdate=true;
  eggFlow.geometry.computeVertexNormals();
-}
-function updateEggPuddle(s,eggX,puddleY,spill){
- const attr=eggPuddle.geometry.attributes.position,uv=eggPuddle.geometry.attributes.uv;
- const motion=Math.max(0,Math.min(1,s.knead||0));
- const reach=(.45+spill*.43)*Math.min(1,eggSpill*3.2);
- const depth=(.10+spill*.095)*Math.min(1,eggSpill*3.2);
- const time=s.time||0;
- for(let i=0;i<9;i++){
-  const r=Math.max(.025,i/8);
-  for(let j=0;j<64;j++){
-   const a=j*Math.PI*2/64;
-   const edge=1+.065*Math.sin(a*3+.45)+.038*Math.sin(a*7-1.3)+.025*Math.cos(a*11+.8);
-   const sway=motion*.018*Math.sin(a*2+time*6)*r;
-   const x=eggX+Math.cos(a)*reach*r*edge+sway;
-   const y=puddleY+Math.sin(a)*depth*r*edge;
-   const z=.43+.105*(1-r*r)+.008*Math.sin(a*5+time*motion*4)*(1-r);
-   const k=i*64+j;attr.setXYZ(k,x,y,z);uv.setXY(k,.5+Math.cos(a)*r*.5,.5+Math.sin(a)*r*.5);
-  }
- }
- attr.needsUpdate=true;uv.needsUpdate=true;eggPuddle.geometry.computeVertexNormals();
 }
 function draw(){requestAnimationFrame(draw);
 if(!api.ready)return;const s=api.pose;if(!s||!s.W||!s.H)return;
@@ -319,22 +260,18 @@ if(!api.ready)return;const s=api.pose;if(!s||!s.W||!s.H)return;
   camera.top=s.H/(s.R*1.03)/2;camera.bottom=-camera.top;camera.updateProjectionMatrix();}
  const eggX=(s.CX-s.W/2)/(s.R*1.03);
  const eggY=(s.H/2-s.CY)/(s.R*1.03)-.04;
- egg.position.set(eggX,eggY+.27,0);
+ egg.position.set(eggX,eggY,0);
  egg.rotation.z=s.phase==='intact'?0:Math.sin(s.time*1.9)*.025;
- egg.scale.set(.76+s.flat*.10+(s.slimePull||0)*.13,.98-s.flat*.11-(s.pressure||0)*(s.phase==='intact'?0:.05),1);
+ egg.scale.set(.76+s.flat*.10+(s.slimePull||0)*.13,1.20-s.flat*.17-(s.pressure||0)*(s.phase==='intact'?0:.07),1);
  if(eggReady){
   const peel=(s.peelCount|0);
-  if(peel===0){eggSpill=0;eggPressure=0;eggLastPeel=0;eggLastTime=s.time||0;}
+  if(peel===0){eggSpill=0;eggPressure=0;}
   const wet=peel>0?1:0;
   gelUniforms.uPressure.value=wet*Math.max(0,Math.min(1,s.pressure||0));
   gelUniforms.uMotion.value=wet*Math.max(0,Math.min(1,s.knead||0));
   gelUniforms.uPull.value=wet*Math.max(0,Math.min(1,s.slimePull||0))*(s.action==='pull'?1:.24);
   gelUniforms.uAction.value=s.action==='knead'?1:s.action==='rub'?2:s.action==='pull'?3:0;
   gelUniforms.uTime.value=s.time||0;
-  if(s.touch){
-   gelTouch.value.set(Math.max(-.045,Math.min(.045,(s.touch.x-s.CX)/(s.R*1.03)/EGG_KX/(egg.scale.x||1))),
-     Math.max(.02,Math.min(.14,(eggY+.27-(s.H/2-s.touch.y)/(s.R*1.03))/(EGG_KY*(egg.scale.y||1))+.071)));
-  }
   shellPress.value=peel===0?Math.max(0,Math.min(1,s.pressure||0)):0;
   const intact=(s.phase==='intact');
   // 爆浆进度：剥壳越多，浆越多；壳全掉后直接爆满
@@ -372,15 +309,10 @@ if(!api.ready)return;const s=api.pose;if(!s||!s.W||!s.H)return;
   }
   const spill=Math.max(0,Math.min(1,(peel-4.3)/2.7));
   const puddleY=(s.H/2-(s.CY+s.R*.88))/(s.R*1.03)+.015;
+  eggPuddle.position.set(eggX,puddleY,.28);
+  eggPuddle.scale.set((.40+spill*.46+(s.knead||0)*.11)*Math.min(1,eggSpill*3.2),(.055+spill*.045+(s.pressure||0)*.012)*Math.min(1,eggSpill*3.2),.14+spill*.09);
   updateEggFlow(s,eggX,puddleY,peel);
   eggPuddle.visible=spill>0.01&&eggSpill>.005;
-  eggPuddleShadow.visible=eggPuddle.visible;
-  if(eggPuddle.visible){
-   updateEggPuddle(s,eggX,puddleY,spill);
-   const spread=(.45+spill*.43)*Math.min(1,eggSpill*3.2);
-   eggPuddleShadow.position.set(eggX,puddleY-.018,.30);
-   eggPuddleShadow.scale.set(spread*2.2,.29,1);
-  }
  }
  const contact=scene.getObjectByName('EggContact');
  if(contact){contact.visible=egg.visible;contact.position.set(eggX,(s.H/2-(s.CY+s.R*.91))/(s.R*1.03)+.025,.12);}
